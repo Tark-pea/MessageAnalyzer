@@ -1,7 +1,9 @@
 import numpy as np
+import string
 
+#ShortTexts
 text_data = np.loadtxt(
-        "ShortTexts.csv",
+        "NonGCMessages.csv",
         delimiter=",",
         quotechar='"',
         comments=None,
@@ -21,6 +23,7 @@ class Value:
         self.weight = weight
         self.count = count
         self.instances = instances if instances is not None else []  # [(id, index), ...]
+        # Things should be formatted like 'is': Value(weight=0.1, count=10, instances=[(1, 0), (5, 7)]
 
     def __repr__(self):
         return (f"Value(weight={self.weight}, count={self.count}, "f"instances={self.instances})")
@@ -42,7 +45,7 @@ def tokenize(data):
 
     for row in data:
         ids = row[0].astype(int)
-        text = str(row[2]).lower().strip().split(" ")
+        text = str(row[2]).lower().strip().translate(str.maketrans('', '', string.punctuation)).split(" ")
 
         x_index = 0
         for x in text:
@@ -58,4 +61,6 @@ def tokenize(data):
     return dictionary
 
 #texts = text_data[:,0]+ text_data[:,2]
-print(tokenize(text_data)) # in format: message_id, handle_id, text, is_from_me, sent_at, read_at, seconds_to_read
+#print(tokenize(text_data)) # in format: message_id, handle_id, text, is_from_me, sent_at, read_at, seconds_to_read
+with open("WeightedWords.txt", "a") as f:
+  f.write(str(tokenize(text_data)))
