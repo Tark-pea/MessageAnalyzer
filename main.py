@@ -58,7 +58,7 @@ def tokenize(data):
 
     for row in data:
         ids = row[0].astype(int)
-        text = str(row[2]).lower().strip().strip("”…").translate(str.maketrans('', '', string.punctuation)).split(" ")
+        text = str(row[2]).lower().strip().strip("”….").translate(str.maketrans('', '', string.punctuation)).split(" ")
         # The stripping of … and ” did not work
 
         x_index = 0
@@ -91,3 +91,40 @@ def load_words(path="WeightedWords.json") -> dict:
 #save_words(tokenize(text_data))
 
 weightedWords = load_words()
+
+userInput = input("Enter a prompt: ")
+userInput = str(userInput).lower().strip().strip("”….").translate(str.maketrans('', '', string.punctuation))
+for word in userInput.split(" "):
+    print(weightedWords[word])
+    #if word in weightedWords:
+
+
+# Relative index function
+def relIndex(listArr):
+    # word | percent distance (magnitude) within message
+    dictArr = {}
+    index = 0
+    text = listArr.split(" ")
+    length = len(text)
+    for word in text:
+        dictArr[word] = index/(length-1)
+        index +=1
+
+    return dictArr
+
+print(relIndex(userInput))
+
+def find_word_instances(word, index, words_dict, full_database):
+    if word not in words_dict:
+        return []
+    instances = words_dict[word].instances
+    result = []
+    if index not in instances[1]:
+        for msg_id, index in instances:
+            row = full_database[full_database[:, 0].astype(int) == msg_id][0]
+            text = row[2]
+            result.append((msg_id, index, text))
+        return result, True
+    else:
+        result=instances[1]
+        return result, False
