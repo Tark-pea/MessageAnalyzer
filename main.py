@@ -49,18 +49,18 @@ class Value:
         )
 
     def append(self, msg_id, index):
-        self.instances.append((msg_id, index))
+        self.instances.append(msg_id, index)
         self.count += 1
 
 
-def tokenize(data):
+def make_words(data):
     dictionary = {}
 
     for row in data:
         ids = row[0].astype(int)
-        text = str(row[2]).lower().strip().strip("”….").translate(str.maketrans('', '', string.punctuation)).split(" ")
+        text = tokenize(row[2])
         # The stripping of … and ” did not work
-
+        indexies = relIndex(text)
         x_index = 0
         for x in text:
             if x not in dictionary:
@@ -69,13 +69,14 @@ def tokenize(data):
             else:
                 dictionary[x].weight *= 0.9 # Need to switch to tf-idf
 
-            dictionary[x].append(int(ids), x_index) # message id and index in text
+            dictionary[x].append(int(ids), indexies[x]) # message id and index in text
             x_index += 1
 
     return dictionary
 
-#texts = text_data[:,0]+ text_data[:,2]
-#print(tokenize(text_data)) # in format: message_id, handle_id, text, is_from_me, sent_at, read_at, seconds_to_read
+def tokenize(message):
+    return str(message).lower().strip().strip("`~;”…").translate(str.maketrans('', '', string.punctuation)).split(" ")
+
 
 def save_words(words: dict, path="WeightedWords.json"):
     with open(path, "w") as f:
@@ -88,15 +89,9 @@ def load_words(path="WeightedWords.json") -> dict:
     return {k: Value.from_dict(v) for k, v in raw.items()}
 
 
+#texts = text_data[:,0]+ text_data[:,2]
+#print(tokenize(text_data)) # in format: message_id, handle_id, text, is_from_me, sent_at, read_at, seconds_to_read
 #save_words(tokenize(text_data))
-
-weightedWords = load_words()
-
-userInput = input("Enter a prompt: ")
-userInput = str(userInput).lower().strip().strip("”….").translate(str.maketrans('', '', string.punctuation))
-for word in userInput.split(" "):
-    print(weightedWords[word])
-    #if word in weightedWords:
 
 
 # Relative index function
@@ -104,27 +99,94 @@ def relIndex(listArr):
     # word | percent distance (magnitude) within message
     dictArr = {}
     index = 0
-    text = listArr.split(" ")
-    length = len(text)
-    for word in text:
-        dictArr[word] = index/(length-1)
+    length = len(listArr)
+    for word in listArr:
+        dictArr[word] = index/(length)
         index +=1
 
     return dictArr
 
-print(relIndex(userInput))
 
 def find_word_instances(word, index, words_dict, full_database):
     if word not in words_dict:
         return []
     instances = words_dict[word].instances
     result = []
-    if index not in instances[1]:
-        for msg_id, index in instances:
-            row = full_database[full_database[:, 0].astype(int) == msg_id][0]
-            text = row[2]
-            result.append((msg_id, index, text))
-        return result, True
-    else:
-        result=instances[1]
-        return result, False
+    print(instances[1])
+    try:
+        if index not in instances[1]:
+            for msg_id, index in instances:
+                try:
+                    row = full_database[full_database[:, 0].astype(int) == msg_id][0]
+                    text = row[2]
+                    result.append((msg_id, index, text))
+                except IndexError:
+                    print("balls")
+            return result, True
+        else:
+            result=instances[1]
+            return result, False
+    except IndexError:
+        #print(instances)
+        pass
+
+def relIndexWord(input, message):
+    score = 0
+    index = 0
+    for x in input:
+        if x in message:
+            score += 1
+            if input[index + 1] in message:
+                score += 1
+                index2 = message.index(input[index + 1])
+                for x in input[index + 2:]:
+                    if x in message[index2 + 1:]:
+                        score += 1
+                        index2 += 1
+                    else:
+                        break
+            else:
+                break
+        index += 1
+    return score
+
+
+def find_closest_messages(message, data, dictionary):
+    options={}
+    rel_index = relIndex(message)
+    index = 0
+    for word in message:
+        options[word] = find_word_instances(word, rel_index[word], dictionary, data)
+        index += 1
+    return options
+
+
+def main():
+    data = np.loadtxt(
+        "ShortTexts.csv",
+        delimiter=",",
+        quotechar='"',
+        comments=None,
+        dtype=str,
+        encoding="utf-8",  # needed for characters like ’ and ￼
+        skiprows=1,
+    )
+
+    #weightedWords = load_words()
+    weightedWords = make_words(data)
+
+
+    while True:
+        user_input = input("Enter a message: ")
+        tokenized_input = tokenize(user_input)
+        score_dict = {}
+        for word in tokenized_input:
+            if word in weightedWords:
+                score_dict[word] = weightedWords[word].weight
+            else:
+                score_dict[word] = 0
+        print("Word scores:", score_dict)
+        messages = find_closest_messages(tokenized_input, data, weightedWords)
+        print("Closest messages:", messages)
+
+main()
