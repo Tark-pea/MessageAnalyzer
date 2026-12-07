@@ -18,9 +18,6 @@ import string
 # print(messages_data[0])
 
 
-# print(np.mean(seconds))
-# tokenize, seperate by spaces and remove punctuation
-
 class Value:
     def __init__(self, weight: float = 1.0, count: int = 0, instances=None):
         self.weight = weight
@@ -97,11 +94,6 @@ def load_words(path="WeightedWords.json") -> dict:
     return {k: Value.from_dict(v) for k, v in raw.items()}
 
 
-# texts = text_data[:,0]+ text_data[:,2]
-# print(tokenize(text_data)) # in format: message_id, handle_id, text, is_from_me, sent_at, read_at, seconds_to_read
-# save_words(tokenize(text_data))
-
-
 # Relative index function
 def relIndex(listArr):
     # word | percent distance (magnitude) within message
@@ -118,19 +110,18 @@ def relIndex(listArr):
 def find_word_instances(word, index, words_dict, id_to_text):
     if word not in words_dict:
         return [], False
-    instances = words_dict[word].instances.reshape(-1, 2)
-    # print(type(instances)) # <class 'numpy.ndarray'>
-    if instances.size == 0:
+    inst = np.asarray(words_dict[word].instances, dtype=float).reshape(-1, 2)
+    if inst.size == 0:
         return [], False
 
-    close = np.isclose(instances[:, 1], index, atol=0.1) # may need to change
+    close = np.isclose(inst[:, 1], index, atol=0.1)
     if close.any():
-        hits, matched = instances[close], True
+        hits, matched = inst[close], True
     else:
-        hits, matched = instances, False
+        hits, matched = inst, False
 
     result = [
-        (int(i), float(p), id_to_text[int(i)])
+        [int(i), float(p), id_to_text[int(i)]]
         for i, p in hits
         if int(i) in id_to_text
     ]
@@ -142,57 +133,78 @@ def find_closest_messages(message, id_to_text, dictionary):
     rel_index = relIndex(message)
     index = 0
     for word in message:
-        options[word] = find_word_instances(word, rel_index[word], dictionary, id_to_text)
+        options[word] = find_word_instances(word, rel_index[word], dictionary, id_to_text)[0]
         index += 1
     return options
 
-    # {'how': (array([52., 0.125]), False), 'are': (
-    #     [(np.float64(2.0), np.float64(0.125), np.str_('and are you coming to dinner with us')),
-    #      (np.float64(52.0), np.float64(0.25), np.str_('Wait, how are we doing the top part?')),
-    #      (np.float64(78.0), np.float64(0.2727272727272727),
-    #       np.str_('ok well we are heading down so fi behind res hall'))], True),
-    #  'you': (array([5., 0.11111111]), False)}
+    # {'how': ([(10, 0.0, np.str_('how did you answer the last question of this "what observations can you make"'))], True),
+    # 'are': ([(78, 0.2727272727272727, np.str_('ok well we are heading down so fi behind res hall'))], True),
+    # 'you': ([(90, 0.6428571428571429, np.str_('ill try and send you the sheets today if you wanna look at them')), (90, 0.6428571428571429, np.str_('ill try and send you the sheets today if you wanna look at them')), (135, 0.5714285714285714, np.str_('let me know if you get it'))], True)}
 
 
-def get_general_weight(options, prompt):
-    list_of_options = np.array([options.values()])
-    message_weights = np.array([])
-    for message in list_of_options:
-        weight = 0
-        for word in tokenize(message[2]):
-            if word in prompt:
-                weight += word[1]
-        message_weights = np.append(message_weights, [message[0], weight])
-    return message_weights
+def get_general_weight(options, prompt, weighted_words):
+    message_weights = [[0,0]]
+    for message in options:
+        for msg in message:
+            weight = 0
+            for word in tokenize(str(msg[2])):
+                if word in prompt:
+                    weight += weighted_words[word].weight # deal wti it
+
+            if msg[0] not in [row[0] for row in message_weights]:
+                arr = [msg[0], weight]
+                message_weights.append(arr)
+            else:
+                y = np.array(message_weights)
+                x = np.where(y == msg[0])[0][0]
+                message_weights[x][1] += weight # band-aid fix, really jank
+
+    return np.asarray(message_weights)[1:]
 
 
 def get_length_weight(options, prompt):
-    list_of_options=np.array([options.values()])
-    message_weights = np.array([])
-    for message in list_of_options:
-        weight = len(prompt)/len(tokenize(message[2]))
-        message_weights = np.append(message_weights, [message[0], weight])
-    return message_weights
+    message_weights = [[0,0]]
+    for group in options:
+        for message in group:
+            weight = len(prompt)/len(tokenize(message[2]))
+            message_weights.append([message[0], weight])
+
+    return np.asarray(message_weights)[1:]
+
+
+def select_message(options, prompt, weighted_words):
+    list_of_options= list(options.values())
+
+
+    general_weight = get_general_weight(list_of_options, prompt, weighted_words)
+    print(general_weight)
+    length_weight = get_length_weight(list_of_options, prompt)
+    print(length_weight)
+    weights_total = np.column_stack((general_weight, length_weight[1]))
+    #normalize if necissary
+
+    weights_total[:, 1] = weights_total[:, 1] + weights_total[:, 2]
 
 
 def main():
     data = np.loadtxt(
-        "NonGCMessages.csv", # ShortTexts.csv
+        "ShortTexts.csv", # ShortTexts.csv
         delimiter=",",
         quotechar='"',
         comments=None,
         dtype=str,
         encoding="utf-8",  # needed for characters like ’ and ￼
         skiprows=1,
-    )
+    ) # in format: message_id, handle_id, text, is_from_me, sent_at, read_at, seconds_to_read
+
 
     notMyTexts = data[data[:, 3].astype(int) == 0]
     id_to_text = {int(r[0]): r[2] for r in notMyTexts}
 
-    weightedWords = load_words()
-    #weightedWords = make_words(notMyTexts)
+    #weightedWords = load_words()
+    weightedWords = make_words(notMyTexts)
     #save_words(weightedWords)
-    print(data.dtype, data.shape, data.nbytes / 1e6, "MB")
+    #print(data.dtype, data.shape, data.nbytes / 1e6, "MB")
 
     while True:
         user_input = input("Enter a message: ")
@@ -206,6 +218,7 @@ def main():
         print("Word scores:", score_dict)
         messages = find_closest_messages(tokenized_input, id_to_text, weightedWords)
         print("Closest messages:", messages)
+        selected_message = select_message(messages, tokenized_input, weightedWords)
 
 
 if __name__ == "__main__":
