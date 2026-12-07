@@ -186,6 +186,40 @@ def select_message(options, prompt, weighted_words):
     weights_total[:, 1] = weights_total[:, 1] + weights_total[:, 2]
 
 
+def get_output_message(data, message_id):
+    try:
+        orig = data[data[:,0].astype(int) == message_id][0]
+    except IndexError:
+        print("Message id not found.")
+        return None
+
+    handle_id = int(orig[1])
+    correct_handle = data[data[:,1].astype(int) == handle_id]
+
+    found = False
+    myID = message_id
+    while not found:
+        try:
+            my_message = correct_handle[correct_handle[:, 0].astype(int) == myID][0]
+        except IndexError:
+            print("Message id not found.")
+            pass
+        if my_message[3].astype(int) == 1:
+            break
+        else:
+            myID +=1
+
+    return myID # returns message_id from me
+
+
+def print_message(data, message_id):
+    try:
+        orig = data[data[:,0].astype(int) == message_id][0]
+        print(f"Message ID: {orig[0]} | Handle: {orig[1]} | Text: \n{orig[2]} ")
+    except IndexError:
+        print("Message id not found.")
+
+
 def main():
     data = np.loadtxt(
         "ShortTexts.csv", # ShortTexts.csv
@@ -206,6 +240,9 @@ def main():
     #save_words(weightedWords)
     #print(data.dtype, data.shape, data.nbytes / 1e6, "MB")
 
+    output = get_output_message(data, 50)  # should return 51
+    print_message(data,output)
+
     while True:
         user_input = input("Enter a message: ")
         tokenized_input = tokenize(user_input)
@@ -219,6 +256,8 @@ def main():
         messages = find_closest_messages(tokenized_input, id_to_text, weightedWords)
         print("Closest messages:", messages)
         selected_message = select_message(messages, tokenized_input, weightedWords)
+
+        #get_output_message(data, 50) # should return 51
 
 
 if __name__ == "__main__":
