@@ -1,4 +1,5 @@
 import json
+import math
 
 import numpy as np
 import string
@@ -61,23 +62,21 @@ def make_words(data):
     dictionary = {}
 
     for row in data:
-        ids = row[0].astype(int)
+        ids = int(row[0])
         text = tokenize(row[2])
-        # The stripping of … and ” did not work
         indexies = relIndex(text)
-        x_index = 0
         for x in text:
             if x not in dictionary:
-                # print(x)
-                dictionary[x] = Value(instances=np.array([np.array([int(ids), indexies[x]])]))
+                dictionary[x] = Value(instances=np.array([[ids, indexies[x]]]))
             else:
-                dictionary[x].weight *= 0.9  # Need to switch to tf-idf
-                dictionary[x].append(int(ids), indexies[x])  # message id and index in text
+                #dictionary[x].weight *= 0.9  # Need to switch to tf-idf
+                dictionary[x].append(ids, indexies[x])  # message id and index in text
 
-            x_index += 1
-
+    N = len(data)
     for v in dictionary.values():
         v.instances = np.array(v.instances, dtype=float).reshape(-1, 2)
+        df = len(np.unique(v.instances[:, 0]))  # messages containing the word
+        v.weight = math.log((1 + N) / (1 + df)) + 1 # tf-idf
     return dictionary
 
 
@@ -148,10 +147,12 @@ def get_general_weight(options, prompt, weighted_words):
     message_weights = [[0,0]]
     for message in options:
         for msg in message:
+            tokens = tokenize(str(msg[2]))
             weight = 0
-            for word in tokenize(str(msg[2])):
-                if word in prompt:
-                    weight += weighted_words[word].weight # deal wti it
+            for word in set(tokens):
+                if word in prompt and word in weighted_words:
+                    tf = tokens.count(word) / len(tokens)
+                    weight += tf * weighted_words[word].weight
 
             if msg[0] not in [row[0] for row in message_weights]:
                 arr = [msg[0], weight]
@@ -180,14 +181,47 @@ def get_length_weight(options, prompt, scaler=1):
     return np.asarray(message_weights)[1:]
 
 
+def group_word_weight(input, options):
+    scores = []
+    for message in options:
+        score = 0
+        end_reached = False
+        input_index = 0
+        while not end_reached:
+            try:
+                x = input[input_index]
+                if x in tokenize(str(message)):
+                    index = tokenize(str(message)).index(x)
+                    string = True
+                    while string:
+                        try:
+                            if tokenize(str(message))[index] == x:
+                                score += 1
+                                index += 1
+                                input_index += 1
+                            else:
+                                score -= 1
+                                string = False
+                        except IndexError:
+                            string = False
+                            end_reached = True
+                else:
+                    score -= 1
+            except IndexError:
+                end_reached = True
+
+        scores.append([message[0], score])
+    return scores
+
+
 def get_word_num_weight(options, prompt):
-    message_weights = [[0,0]]
+    message_weights = [[0, 0]]
     for message in options:
         for msg in message:
             weight = 0
             for word in tokenize(str(msg[2])):
                 if word in prompt:
-                    weight += 0.1 # deal wti it
+                    weight += 1  # deal wti it
             if msg[0] not in [row[0] for row in message_weights]:
                 arr = [msg[0], weight]
                 message_weights.append(arr)
@@ -198,24 +232,35 @@ def get_word_num_weight(options, prompt):
     return np.asarray(message_weights)[1:]
 
 
+def is_exact_matchs(options, prompt):
+    scores = []
+    for message in options:
+        if tokenize(str(message[2])) == prompt:
+            scores.append([message[0], 1000])
+        else:
+            scores.append([message[0], 1])
+    return scores
 
 
 def select_message(options, prompt, weighted_words):
-    list_of_options= list(options.values())
-
-
-
+    list_of_options = list(options.values())
 
     general_weight = get_general_weight(list_of_options, prompt, weighted_words)
     length_weight = get_length_weight(list_of_options, prompt, 0)
     num_weight = get_word_num_weight(list_of_options, prompt)
-    weights_total = np.column_stack((general_weight, length_weight[:,1], num_weight[:,1]))
-    #normalize if necessary
-    weights_total[:, 1] = weights_total[:, 1] + (weights_total[:, 2] * weights_total[:, 3])
+    grouped_words = group_word_weight(list_of_options, prompt)
+    print(grouped_words)
+    is_exact = is_exact_matchs(options, prompt)
+
+    weights_total = np.column_stack(general_weight, length_weight[:, 1], num_weight[:, 1], grouped_words[:, 1], is_exact[:, 1])
+
+    # normalize if necessary
+    weights_total[:, 1] = (weights_total[:, 1] + (weights_total[:, 2] * weights_total[:, 3]) + weights_total[:, 4]) * is_exact[:, 1]
     weights_total = weights_total[:, :2]
     weights_total = weights_total[weights_total[:, 1].argsort()[::-1]]
     print(float(list(weights_total[0])[0]))
     return list(weights_total[0])
+
 
 def get_output_message(data, index):
     try:
