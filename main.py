@@ -143,111 +143,78 @@ def find_closest_messages(message, id_to_text, dictionary):
     # 'you': ([(90, 0.6428571428571429, np.str_('ill try and send you the sheets today if you wanna look at them')), (90, 0.6428571428571429, np.str_('ill try and send you the sheets today if you wanna look at them')), (135, 0.5714285714285714, np.str_('let me know if you get it'))], True)}
 
 
+def _flat(options):
+    for group in options:
+        for msg in group:
+            yield msg
+
+def _ids(options):
+    # unique IDs in first-seen order, shared by every scorer
+    return list(dict.fromkeys(m[0] for m in _flat(options)))
+
+def _to_array(ids, d):
+    return np.array([[i, d[i]] for i in ids], dtype=float)
+
+
 def get_general_weight(options, prompt, weighted_words):
-    message_weights = [[0,0]]
-    for message in options:
-        for msg in message:
-            tokens = tokenize(str(msg[2]))
-            weight = 0
-            for word in set(tokens):
-                if word in prompt and word in weighted_words:
-                    tf = tokens.count(word) / len(tokens)
-                    weight += tf * weighted_words[word].weight
-
-            if msg[0] not in [row[0] for row in message_weights]:
-                arr = [msg[0], weight]
-                message_weights.append(arr)
-            else:
-                y = np.array(message_weights)
-                x = np.where(y == msg[0])[0][0]
-                message_weights[x][1] += weight # band-aid fix, really jank
-
-    return np.asarray(message_weights)[1:]
+    ids = _ids(options)
+    d = {i: 0.0 for i in ids}
+    for msg in _flat(options):
+        tokens = tokenize(str(msg[2]))
+        if not tokens:
+            continue
+        for word in set(tokens):
+            if word in prompt and word in weighted_words:
+                tf = tokens.count(word) / len(tokens)
+                d[msg[0]] += tf * weighted_words[word].weight
+    return _to_array(ids, d)
 
 
 def get_length_weight(options, prompt, scaler=1):
-    message_weights = [[0,0]]
-    for group in options:
-        for message in group:
-
-            weight = len(prompt)/len(tokenize(message[2]))
-            if weight !=1:
-                weight = 1/(1-weight)
-            else:
-                weight = 10
-            if message[0] not in [row[0] for row in message_weights]:
-                message_weights.append([message[0], weight])
-
-    return np.asarray(message_weights)[1:]
+    ids = _ids(options)
+    d = {}
+    for msg in _flat(options):
+        if msg[0] in d:
+            continue
+        n = len(tokenize(str(msg[2])))
+        ratio = len(prompt) / n if n else 0
+        d[msg[0]] = 1 / (1 - ratio) if ratio != 1 else 10
+    return _to_array(ids, d)
 
 
 def group_word_weight(input, options):
-    scores = []
-    print(options)
-    for msg in options:
-        for message in msg:
-            score = 0
-            end_reached = False
-            input_index = 0
-            while not end_reached:
-                try:
-                    x = input[input_index]
-                    if x in tokenize(str(message)):
-                        index = tokenize(str(message)).index(x)
-                        string = True
-                        while string:
-                            try:
-                                if tokenize(str(message))[index] == x:
-                                    score += 1
-                                    index += 1
-                                    input_index += 1
-                                    #print(score)
-                                else:
-                                    score -= 1
-                                    string = False
-                            except IndexError:
-                                string = False
-                                end_reached = True
-                                print("bugger")
-                    else:
-                        score -= 1
-                        input_index += 1
-                except IndexError:
-                    end_reached = True
-                    print("balls")
-            print([message[0], score])
-            scores.append([message[0], score])
-    return np.array(scores)
+    ids = _ids(options)
+    d = {i: 0 for i in ids}
+    for msg in _flat(options):
+        tokens = tokenize(str(msg[2]))
+        prev = [0] * (len(tokens) + 1)
+        best = 0
+        for i in range(len(input)):
+            cur = [0] * (len(tokens) + 1)
+            for j in range(len(tokens)):
+                if input[i] == tokens[j]:
+                    cur[j + 1] = prev[j] + 1
+                    best = max(best, cur[j + 1])
+            prev = cur
+        d[msg[0]] = max(d[msg[0]], best)
+    return _to_array(ids, d)
 
 
 def get_word_num_weight(options, prompt):
-    message_weights = [[0, 0]]
-    for message in options:
-        for msg in message:
-            weight = 0
-            for word in tokenize(str(msg[2])):
-                if word in prompt:
-                    weight += 1  # deal wti it
-            if msg[0] not in [row[0] for row in message_weights]:
-                arr = [msg[0], weight]
-                message_weights.append(arr)
-            else:
-                y = np.array(message_weights)
-                x = np.where(y == msg[0])[0][0]
-                message_weights[x][1] += weight
-    return np.asarray(message_weights)[1:]
+    ids = _ids(options)
+    d = {i: 0 for i in ids}
+    for msg in _flat(options):
+        d[msg[0]] += sum(1 for w in tokenize(str(msg[2])) if w in prompt)
+    return _to_array(ids, d)
 
 
 def is_exact_matchs(options, prompt):
-    scores = []
-    for msg in options:
-        for message in msg:
-            if tokenize(str(message[2])) == prompt:
-                scores.append([message[0], 1000])
-            else:
-                scores.append([message[0], 1])
-    print(scores)
-    return np.array(scores)
+    ids = _ids(options)
+    d = {i: 1 for i in ids}
+    for msg in _flat(options):
+        if tokenize(str(msg[2])) == prompt:
+            d[msg[0]] = 1000
+    return _to_array(ids, d)
 
 
 def select_message(options, prompt, weighted_words):
@@ -258,7 +225,8 @@ def select_message(options, prompt, weighted_words):
     num_weight = get_word_num_weight(list_of_options, prompt)
     grouped_words = group_word_weight(prompt, list_of_options)
     is_exact = is_exact_matchs(list_of_options, prompt)
-    print(general_weight.shape, length_weight.shape, num_weight.shape, grouped_words.shape, is_exact.shape )
+
+    #print(general_weight.shape, length_weight.shape, num_weight.shape, grouped_words.shape, is_exact.shape )
 
     weights_total = np.column_stack((general_weight, length_weight[:, 1], num_weight[:, 1], grouped_words, is_exact))
     # normalize if necessary
@@ -335,7 +303,7 @@ def main():
         print("Selected message ID:", selected_message_id)
         index = list(data[:, 0].astype(int)).index(selected_message_id[0])
         orig_time = datetime.datetime.strptime(data[index][4], "%Y-%m-%d %H:%M:%S").timestamp()
-        print_message(data, index-1, selected_message_id[1])
+        #print_message(data, index-1, selected_message_id[1])
         print_message(data, index, selected_message_id[1])
         response_row = get_output_message(data, index)
         if response_row is not None:
