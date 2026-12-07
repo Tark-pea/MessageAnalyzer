@@ -177,12 +177,9 @@ def select_message(options, prompt, weighted_words):
 
 
     general_weight = get_general_weight(list_of_options, prompt, weighted_words)
-    print(general_weight)
-    length_weight = get_length_weight(list_of_options, prompt)
-    print(length_weight)
-    weights_total = np.column_stack((general_weight, length_weight[1]))
-    #normalize if necissary
-
+    length_weight = get_length_weight(list_of_options, prompt, 0)
+    weights_total = np.column_stack((general_weight, length_weight[:,1]))
+    #normalize if necessary
     weights_total[:, 1] = weights_total[:, 1] + weights_total[:, 2]
 
 
