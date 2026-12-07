@@ -183,35 +183,41 @@ def get_length_weight(options, prompt, scaler=1):
 
 def group_word_weight(input, options):
     scores = []
-    for message in options:
-        score = 0
-        end_reached = False
-        input_index = 0
-        while not end_reached:
-            try:
-                x = input[input_index]
-                if x in tokenize(str(message)):
-                    index = tokenize(str(message)).index(x)
-                    string = True
-                    while string:
-                        try:
-                            if tokenize(str(message))[index] == x:
-                                score += 1
-                                index += 1
-                                input_index += 1
-                            else:
-                                score -= 1
+    print(options)
+    for msg in options:
+        for message in msg:
+            score = 0
+            end_reached = False
+            input_index = 0
+            while not end_reached:
+                try:
+                    x = input[input_index]
+                    if x in tokenize(str(message)):
+                        index = tokenize(str(message)).index(x)
+                        string = True
+                        while string:
+                            try:
+                                if tokenize(str(message))[index] == x:
+                                    score += 1
+                                    index += 1
+                                    input_index += 1
+                                    #print(score)
+                                else:
+                                    score -= 1
+                                    string = False
+                            except IndexError:
                                 string = False
-                        except IndexError:
-                            string = False
-                            end_reached = True
-                else:
-                    score -= 1
-            except IndexError:
-                end_reached = True
-
-        scores.append([message[0], score])
-    return scores
+                                end_reached = True
+                                print("bugger")
+                    else:
+                        score -= 1
+                        input_index += 1
+                except IndexError:
+                    end_reached = True
+                    print("balls")
+            print([message[0], score])
+            scores.append([message[0], score])
+    return np.array(scores)
 
 
 def get_word_num_weight(options, prompt):
@@ -234,12 +240,14 @@ def get_word_num_weight(options, prompt):
 
 def is_exact_matchs(options, prompt):
     scores = []
-    for message in options:
-        if tokenize(str(message[2])) == prompt:
-            scores.append([message[0], 1000])
-        else:
-            scores.append([message[0], 1])
-    return scores
+    for msg in options:
+        for message in msg:
+            if tokenize(str(message[2])) == prompt:
+                scores.append([message[0], 1000])
+            else:
+                scores.append([message[0], 1])
+    print(scores)
+    return np.array(scores)
 
 
 def select_message(options, prompt, weighted_words):
@@ -248,12 +256,11 @@ def select_message(options, prompt, weighted_words):
     general_weight = get_general_weight(list_of_options, prompt, weighted_words)
     length_weight = get_length_weight(list_of_options, prompt, 0)
     num_weight = get_word_num_weight(list_of_options, prompt)
-    grouped_words = group_word_weight(list_of_options, prompt)
-    print(grouped_words)
-    is_exact = is_exact_matchs(options, prompt)
+    grouped_words = group_word_weight(prompt, list_of_options)
+    is_exact = is_exact_matchs(list_of_options, prompt)
+    print(general_weight.shape, length_weight.shape, num_weight.shape, grouped_words.shape, is_exact.shape )
 
-    weights_total = np.column_stack(general_weight, length_weight[:, 1], num_weight[:, 1], grouped_words[:, 1], is_exact[:, 1])
-
+    weights_total = np.column_stack((general_weight, length_weight[:, 1], num_weight[:, 1], grouped_words, is_exact))
     # normalize if necessary
     weights_total[:, 1] = (weights_total[:, 1] + (weights_total[:, 2] * weights_total[:, 3]) + weights_total[:, 4]) * is_exact[:, 1]
     weights_total = weights_total[:, :2]
@@ -263,37 +270,28 @@ def select_message(options, prompt, weighted_words):
 
 
 def get_output_message(data, index):
-    try:
-        orig = data[index]
-    except IndexError:
+    if index >= len(data):
         print("Message id not found.")
         return None
 
-    handle_id = int(orig[1])
+    handle_id = int(data[index][1])
 
-    found = False
     index += 1
-    while not found:
-        try:
-            my_message = data[index]
-        except IndexError:
-            print("Message id not found.")
-            return None
+    while index < len(data):
+        row = data[index]
+        if int(row[3]) == 1 and int(row[1]) == handle_id:
+            return index  # row of my reply
+        index += 1
 
-        if my_message[3].astype(int) == 1 and my_message[1].astype(int) == handle_id:
-            break
-        else:
-            index += 1
-
-    return index # returns message_id from me
+    print("Message id not found.")
+    return None # returns message_id from me
 
 
 def print_message(data, message_row, message_weight=1):
-    try:
+    if 0 <= message_row < len(data):
         orig = data[message_row]
-
         print(f"Message ID: {orig[0]} | Handle: {orig[1]} | Weight: {message_weight}| Text: \n{orig[2]} | ")
-    except IndexError:
+    else:
         print("Failed to print message.")
 
 
@@ -332,11 +330,12 @@ def main():
         if sum(score_dict.values()) == 0:
             print("No messages found.")
             continue
-        print("Closest messages:", messages)
+        #print("Closest messages:", messages)
         selected_message_id = select_message(messages, tokenized_input, weightedWords)
         print("Selected message ID:", selected_message_id)
         index = list(data[:, 0].astype(int)).index(selected_message_id[0])
         orig_time = datetime.datetime.strptime(data[index][4], "%Y-%m-%d %H:%M:%S").timestamp()
+        print_message(data, index-1, selected_message_id[1])
         print_message(data, index, selected_message_id[1])
         response_row = get_output_message(data, index)
         if response_row is not None:
