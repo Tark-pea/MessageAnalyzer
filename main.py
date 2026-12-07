@@ -3,6 +3,8 @@ import json
 import numpy as np
 import string
 
+import datetime
+
 
 # ShortTexts
 # text_data = np.loadtxt(
@@ -162,64 +164,99 @@ def get_general_weight(options, prompt, weighted_words):
     return np.asarray(message_weights)[1:]
 
 
-def get_length_weight(options, prompt):
+def get_length_weight(options, prompt, scaler=1):
     message_weights = [[0,0]]
     for group in options:
         for message in group:
+
             weight = len(prompt)/len(tokenize(message[2]))
-            message_weights.append([message[0], weight])
+            if weight !=1:
+                weight = 1/(1-weight)
+            else:
+                weight = 10
+            if message[0] not in [row[0] for row in message_weights]:
+                message_weights.append([message[0], weight])
 
     return np.asarray(message_weights)[1:]
+
+
+def get_word_num_weight(options, prompt):
+    message_weights = [[0,0]]
+    for message in options:
+        for msg in message:
+            weight = 0
+            for word in tokenize(str(msg[2])):
+                if word in prompt:
+                    weight += 0.1 # deal wti it
+            if msg[0] not in [row[0] for row in message_weights]:
+                arr = [msg[0], weight]
+                message_weights.append(arr)
+            else:
+                y = np.array(message_weights)
+                x = np.where(y == msg[0])[0][0]
+                message_weights[x][1] += weight
+    return np.asarray(message_weights)[1:]
+
+
 
 
 def select_message(options, prompt, weighted_words):
     list_of_options= list(options.values())
 
 
+
+
     general_weight = get_general_weight(list_of_options, prompt, weighted_words)
     length_weight = get_length_weight(list_of_options, prompt, 0)
-    weights_total = np.column_stack((general_weight, length_weight[:,1]))
+    num_weight = get_word_num_weight(list_of_options, prompt)
+    weights_total = np.column_stack((general_weight, length_weight[:,1], num_weight[:,1]))
     #normalize if necessary
-    weights_total[:, 1] = weights_total[:, 1] + weights_total[:, 2]
+    weights_total[:, 1] = weights_total[:, 1] + (weights_total[:, 2] * weights_total[:, 3])
+    weights_total = weights_total[:, :2]
+    weights_total = weights_total[weights_total[:, 1].argsort()[::-1]]
+    print(float(list(weights_total[0])[0]))
+    return list(weights_total[0])
 
-
-def get_output_message(data, message_id):
+def get_output_message(data, index):
     try:
-        orig = data[data[:,0].astype(int) == message_id][0]
+        orig = data[index]
     except IndexError:
         print("Message id not found.")
         return None
 
     handle_id = int(orig[1])
-    correct_handle = data[data[:,1].astype(int) == handle_id]
 
     found = False
-    myID = message_id
+    index += 1
     while not found:
         try:
-            my_message = correct_handle[correct_handle[:, 0].astype(int) == myID][0]
+            my_message = data[index]
         except IndexError:
             print("Message id not found.")
-            pass
-        if my_message[3].astype(int) == 1:
+            return None
+
+        if my_message[3].astype(int) == 1 and my_message[1].astype(int) == handle_id:
             break
         else:
-            myID +=1
+            index += 1
 
-    return myID # returns message_id from me
+    return index # returns message_id from me
 
 
-def print_message(data, message_id):
+def print_message(data, message_row, message_weight=1):
     try:
-        orig = data[data[:,0].astype(int) == message_id][0]
-        print(f"Message ID: {orig[0]} | Handle: {orig[1]} | Text: \n{orig[2]} ")
+        orig = data[message_row]
+
+        print(f"Message ID: {orig[0]} | Handle: {orig[1]} | Weight: {message_weight}| Text: \n{orig[2]} | ")
     except IndexError:
-        print("Message id not found.")
+        print("Failed to print message.")
+
+
 
 
 def main():
     data = np.loadtxt(
-        "ShortTexts.csv", # ShortTexts.csv
+        "NonGCMessages.csv", # ShortTexts.csv
         delimiter=",",
         quotechar='"',
         comments=None,
@@ -228,17 +265,13 @@ def main():
         skiprows=1,
     ) # in format: message_id, handle_id, text, is_from_me, sent_at, read_at, seconds_to_read
 
-
     notMyTexts = data[data[:, 3].astype(int) == 0]
     id_to_text = {int(r[0]): r[2] for r in notMyTexts}
 
     #weightedWords = load_words()
     weightedWords = make_words(notMyTexts)
-    #save_words(weightedWords)
-    #print(data.dtype, data.shape, data.nbytes / 1e6, "MB")
-
-    output = get_output_message(data, 50)  # should return 51
-    print_message(data,output)
+    # save_words(weightedWords)
+    # print(data.dtype, data.shape, data.nbytes / 1e6, "MB")
 
     while True:
         user_input = input("Enter a message: ")
@@ -251,10 +284,24 @@ def main():
                 score_dict[word] = 0
         print("Word scores:", score_dict)
         messages = find_closest_messages(tokenized_input, id_to_text, weightedWords)
+        if sum(score_dict.values()) == 0:
+            print("No messages found.")
+            continue
         print("Closest messages:", messages)
-        selected_message = select_message(messages, tokenized_input, weightedWords)
-
-        #get_output_message(data, 50) # should return 51
+        selected_message_id = select_message(messages, tokenized_input, weightedWords)
+        print("Selected message ID:", selected_message_id)
+        index = list(data[:, 0].astype(int)).index(selected_message_id[0])
+        orig_time = datetime.datetime.strptime(data[index][4], "%Y-%m-%d %H:%M:%S").timestamp()
+        print_message(data, index, selected_message_id[1])
+        response_row = get_output_message(data, index)
+        if response_row is not None:
+            response_time = datetime.datetime.strptime(data[response_row][4], "%Y-%m-%d %H:%M:%S").timestamp()
+            print_message(data, response_row)
+            print()
+            if data[index][5] != "":
+                read_time = datetime.datetime.strptime(data[index][5], "%Y-%m-%d %H:%M:%S").timestamp()
+                print(f"Original message was read {read_time - orig_time} seconds after it was sent.")
+            print(f"Response was sent {response_time - orig_time} seconds after original message.")
 
 
 if __name__ == "__main__":
